@@ -300,6 +300,18 @@ class Reading(unittest.TestCase):
         b.read_state()
         self.assertEqual(b.chassis, "02:00:00:00:00:ab")
 
+    def test_conflicting_chassis_ids_do_not_replace_the_last_good_reading(self):
+        s = Switch()
+        b = self.backend(s)
+        answers = {cmd: text(name) for cmd, name in s.answers.items()}
+        first = answers[fastiron.LOCAL]
+        second = first.replace("00ab", "00cd")
+        with mock.patch.object(b, "_get", return_value=answers):
+            for local, expected in [(first, "ab"), (first + second, "ab"), (second, "cd")]:
+                answers[fastiron.LOCAL] = local
+                b.read_state()
+                self.assertEqual(b.chassis, "02:00:00:00:00:" + expected)
+
     def test_enable_with_a_password_and_a_pager(self):
         s = Switch(privileged=False, enable="topsecret", pages=True, refuse=("skip-page-display",))
         b = self.backend(s, FASTIRON_ENABLE_PW="topsecret")
