@@ -296,6 +296,22 @@ class Reading(unittest.TestCase):
         self.assertEqual((rows[0]["name"], rows[1]["name"], rows[4]["media"]), ("old printer", "1/1/2", "SFP+"))
         self.assertEqual((len(lldp), system["uptime"]), (2, 2088661))
 
+    def test_switch_health_reaches_the_inform(self):
+        s = Switch()
+        b = self.backend(s)
+        answers = {cmd: text(name) for cmd, name in s.answers.items()}
+        answers.update({"show cpu": "5 sec avg: 7 percent busy",
+                        "show memory": "Dynamic memory: 8000000 bytes total, 6000000 bytes free, 25% used",
+                        "show chassis": "Fanless model\nSlot 1 Current Temperature: 54.0 deg-C (Sensor 1)"})
+        with mock.patch.object(b, "_get", side_effect=lambda commands, needed: {c: answers[c] for c in commands}):
+            b.tick()
+        state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
+        report = dragoman.payload(state, b, "192.0.2.2")
+        self.assertEqual((report["system-stats"]["cpu"], report["system-stats"]["mem"]), ("7", "25.0"))
+        self.assertEqual(report["sys_stats"]["mem_used"], 2000000)
+        self.assertEqual((report["general_temperature"], report["has_fan"]), (54, False))
+        self.assertNotIn("fan_level", report)
+
     def test_own_chassis_not_the_neighbours_in_the_inform(self):
         s = Switch(refuse=("show lldp local-info",))
         b = self.backend(s)

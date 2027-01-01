@@ -87,6 +87,9 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 | neighbours in the topology | `show lldp neighbors detail` (needs `lldp run` on the switch) |
 | the switch's own chassis MAC for the topology (`service_mac`) | `show lldp local-info` |
 | uptime | `show version` |
+| CPU use (five-second average across cores) | `show cpu` |
+| dynamic memory used and total, summed across stack units | `show memory` |
+| hottest current temperature, warning status and fan presence | `show chassis` |
 | PoE, with `FASTIRON_POE=1` | `show inline power` |
 
 On an ICX7150-C12P running 08.0.95sT213, `show lldp local-info` gave the same chassis MAC on all 16 ports.
@@ -103,8 +106,9 @@ Otherwise, clients elsewhere on the network, including Wi-Fi clients, can appear
 A guessed uplink still shows its clients. LLDP neighbours are reported separately, including a UDM Pro that
 advertises its chassis MAC as a locally assigned ID. The port ID can be a different MAC.
 The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
-empty and is logged once. Temperature, CPU, memory, the spanning-tree root port and aggregations as such are not read. It
-reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
+empty and is logged once. The agent compares each temperature with its own warning level, not another unit's.
+Fan speed steps aren't percentages, so it leaves out fan speed. The spanning-tree root port and aggregations as such
+are not read. It reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
 controller works the traffic rates out from the counters of two informs, and shows 0 when they have not moved.
 
 ## PoE

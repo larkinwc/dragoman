@@ -14,6 +14,7 @@ import time
 
 import backend
 import clishell
+import fastiron_health as health
 import fastiron_plan as plan
 import polled
 import portcfg
@@ -349,7 +350,8 @@ class FastIronBackend(CliWriteBackend):
 
     def read_state(self):
         local = (LOCAL,) if self.chassis is None else ()
-        a = self._get(STATE + (POE,) * self.poe + local + (LLDP,), STATE[:2])   # neighbours last: clishell._ask
+        commands = STATE + health.COMMANDS + (POE,) * self.poe + local + (LLDP,)   # neighbours last: clishell._ask
+        a = self._get(commands, STATE[:2])
         if local:
             self.chassis = local_chassis(a[LOCAL])
         found, short = interfaces(a[STATE[0]]), brief(a[STATE[1]])
@@ -367,12 +369,13 @@ class FastIronBackend(CliWriteBackend):
             if trunk and (trunk not in trunks or not found[trunks[trunk]]["up"] and p in found and found[p]["up"]):
                 trunks[trunk] = p
         self._power(a.get(POE, ""))
-        up = uptime(a["show version"])
+        system, env = health.health(a)
+        if (up := uptime(a["show version"])) is not None:
+            system["uptime"] = up
         m = re.search(r"^\s*HW: (?:Stackable )?(\S+)", a["show version"], re.M)
         self._hardware = m[1] if m else "", version(a["show version"])
         clients = macs(a["show mac-address"], trunks, upstream)
-        return rows(self.ports, found, clients), {} if up is None else {"uptime": up}, \
-            neighbours(a[LLDP], self.ports), {}
+        return rows(self.ports, found, clients), system, neighbours(a[LLDP], self.ports), env
 
     # --- PoE (FASTIRON_POE) ----------------------------------------------------------------------------------------
     def _power(self, text):
