@@ -28,9 +28,11 @@ def config(ports=None, nets=NETS, **more):
     return cfg(ports, nets, **more)
 
 
-class Writing(unittest.TestCase):
+class SwitchTest(unittest.TestCase):
+    model = "ICX7250-24P"
+
     def setUp(self):
-        self.sw = Icx()
+        self.sw = Icx(model=self.model)
         self.addCleanup(self.sw.close)
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -60,6 +62,43 @@ class Writing(unittest.TestCase):
         self.assertIn(why, "\n".join(logs.output))
         self.assertEqual(self.sw.typed[before:], [])
 
+
+class Compact(SwitchTest):
+    model = "ICX7150-C12P"
+
+    def test_mixed_ports_power_and_sensors(self):
+        b = self.backend(FASTIRON_UPLINK="16", FASTIRON_POE="1")
+        b.tick()
+        self.assertEqual(b.ports, [f"1/1/{n}" for n in range(1, 13)] + ["1/2/1", "1/2/2", "1/3/1", "1/3/2"])
+        rows = b.table()
+        self.assertEqual([(r["media"], r["speed"]) for r in rows[12:]], [("GE", 0)] * 2 + [("SFP+", 10000)] * 2)
+        self.assertTrue(rows[15]["is_uplink"])
+        self.assertEqual((b.chassis, b.lldp()[0]["local_port_idx"], b.lldp()[0]["chassis_id"]),
+                         ("02:00:00:00:0a:bc", 16, "02:00:00:00:0D:EF"))
+        self.assertEqual((set(b.poe_ports()), b.poe_budget()), (set(range(1, 13)), 124))
+        self.assertEqual((rows[4]["speed"], b.poe_status()[5]["poe_power"], b.poe_status()[1]["poe_good"]), (100, "2.50", False))
+        self.assertEqual((b.system()["cpu"], b.system()["mem_used"]), ("5", 543772672))
+        self.assertEqual((b.environment()["has_fan"], b.environment()["general_temperature"]), (False, 69))
+
+    def test_vlan_across_all_three_slots_and_power_off_without_saving(self):
+        b = self.ready(FASTIRON_UPLINK="16", FASTIRON_POE="1", FASTIRON_SAVE="0")
+        b.tick()
+        changes = {i: {"@2": "tagged"} for i in range(12, 16)}
+        changes[5] = {"poe": "shutdown"}
+        self.assertTrue(b.apply(config(changes, NETS[:2], model=16)))
+        live = b.read_config()
+        self.assertEqual({i for i, p in live.ports.items() if 20 in p.tagged}, {12, 13, 14, 15})
+        b._read_t = 0
+        b.tick()
+        self.assertEqual(b.poe_status()[5]["poe_mode"], "off")
+        self.sw.restart()
+        self.assertEqual((self.sw.run, self.sw.saves), (self.sw.flash, 0))
+        restored = b.read_config()
+        self.assertTrue(restored.ports[5].poe)
+        self.assertNotIn(20, restored.vlans)
+
+
+class Writing(SwitchTest):
     def test_ports_the_model_does_not_have(self):
         """32 ports posing as a model with 26 (#57): the controller has no line about 27 to 32, and they got every network tagged."""
         nets = [(1, "untagged"), (20, "tagged"), (30, "tagged")]

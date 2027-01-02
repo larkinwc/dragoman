@@ -227,10 +227,11 @@ On a real ICX7250-24P (08.0.95q, dragoman's first ICX, reported in #57 by @Barre
 login, adoption, the port map, links and speeds, clients, traffic totals and, since 0.17.0, traffic rates. The parsers read its
 `show inline power` and `show lldp neighbors detail` right.
 
-PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70); we have no report of
-`FASTIRON_POE=1` on a real one yet. No sample shows one denied power, or a stack of several units.
+PoE was read from the output of that switch and from two samples in Ruckus's manuals (08.0.30 and 08.0.70).
+On an ICX7150-C12P on 08.0.95sT213, `FASTIRON_POE=1` read 12 PoE ports and a 124 W budget. No sample shows one
+denied power, or a stack of several units.
 
-On the same switch @Barrel0Memes97 moved an unused port from the default VLAN to another and back from UniFi (with `FASTIRON_SAVE=0`). The switch
+On the ICX7250-24P @Barrel0Memes97 moved an unused port from the default VLAN to another and back from UniFi (with `FASTIRON_SAVE=0`). The switch
 took the commands, dragoman read both changes back as right, and `show running-config vlan` after the first showed that port moved and no
 other VLAN changed. Nothing was saved on the switch.
 
@@ -240,7 +241,7 @@ right, `show running-config vlan` shows the three on that port and nothing else 
 As a USW Pro 48 PoE the same switch shows all 32 ports. They moved an empty SFP+ port, 1/2/8, to another VLAN and back from UniFi, and gave it a
 name with saving on: the name was still there after a restart of the switch. `write memory` prints nothing on it.
 
-Everything else that changes a switch has only run against a simulated ICX7250-24P (`tests/fastiron_sim.py`): every kind of port changed to every other, refused
+The simulated ICX7250-24P (`tests/fastiron_sim.py`) has been tried with every kind of port changed to every other, refused
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
 none of its code is here). The simulated switch was also adopted by a self-hosted controller (Network 10.6.109), which set and
@@ -251,5 +252,12 @@ The USW Pro 48 PoE and the change to it from a USW Pro 24 ran against the simula
 VLAN was changed on 1/2/8, and then only that changed. On Network 11.1.65, dragoman's simulated switch with the same 32 ports took a name on every one, a VLAN on the last
 and PoE Off as that model.
 
-Not proven on a real switch: taking a tagged VLAN off a port, new networks, PoE and the other settings in the table, any other model, and
+Run `python -m tests.fastiron_sim --model ICX7150-C12P` for the compact switch instead (SSH on `127.0.0.1:2022`,
+login `reader`, password `secret`). Use `FASTIRON_UPLINK=16` and `FASTIRON_POE=1`. Ports 1–12 have PoE, 13–14 are
+copper without PoE and 15–16 are 10G SFP+. Port 5 draws power and port 16 has an LLDP neighbour. The simulator
+uses sample health readings and models configuration changes, not packet forwarding or electrical power delivery.
+On a self-hosted Network 10.6.109 controller the simulated C12P as a USW Pro Max 16 PoE showed 69 °C and
+53.2% memory use in the device panel. Turning PoE off on port 5 and back on brought its reading back to 2.50 W.
+
+Not proven on a real switch: taking a tagged VLAN off a port, new networks, changing PoE and the other settings in the table, and
 FastIron 09 and 10.
