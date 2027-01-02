@@ -1,10 +1,12 @@
-"""An ICX that can be changed: an SSH server with the command line, the modes and the VLAN rules of an ICX7250-24P on FastIron
-08.0.95 (its outputs are in issue #57). The rules are what others found on real ones: a port is untagged in one VLAN, has to
+"""An ICX that can be changed: an SSH server with the command line, modes and VLAN rules of FastIron 08.0.95.
+The ICX7250-24P is from issue #57; the ICX7150-C12P uses shortened 08.0.95s readings with made-up addresses and links.
+The rules are what others found on real ones: a port is untagged in one VLAN, has to
 leave it before it joins another, and is untagged in the default VLAN when it is in no other. The words of its errors are made
 up after theirs. What the switch runs and what it has saved are two things, so a restart goes back to the saved one. Run it
 alone to try the agent on it:
 
     python -m tests.fastiron_sim --listen 0.0.0.0 --port 2022        # reader / secret
+    python -m tests.fastiron_sim --model ICX7150-C12P              # reader / secret
 """
 import argparse
 import asyncio
@@ -16,13 +18,15 @@ import time
 import asyncssh
 
 KEY = asyncssh.generate_private_key("ssh-rsa", key_size=2048)
-PORTS = [f"1/1/{n}" for n in range(1, 25)] + [f"1/2/{n}" for n in range(1, 9)]
+C12P = "ICX7150-C12P"
+MODELS = {"ICX7250-24P": [f"1/1/{n}" for n in range(1, 25)] + [f"1/2/{n}" for n in range(1, 9)],
+          C12P: [f"1/1/{n}" for n in range(1, 13)] + ["1/2/1", "1/2/2", "1/3/1", "1/3/2"]}
 
 
-def fresh():
+def fresh(ports):
     """The settings after a factory reset."""
     return {"vlans": {1: vlan("DEFAULT-VLAN")},
-            "ports": {p: {"on": True, "name": "", "plain": None, "tag": set(), "lines": set(), "poe": ""} for p in PORTS}}
+            "ports": {p: {"on": True, "name": "", "plain": None, "tag": set(), "lines": set(), "poe": ""} for p in ports}}
 
 
 def vlan(name=""):
@@ -36,21 +40,27 @@ OUT = -1                # `plain` of a port taken out of the default VLAN by han
 
 def ranges(ports):
     """ethe 1/1/1 to 1/1/4 ethe 1/2/1, as the switch writes a list of ports."""
-    out, n = [], [PORTS.index(p) for p in ports]
-    for i in n:
-        if out and out[-1][1] == i - 1 and PORTS[i].rpartition("/")[0] == PORTS[i - 1].rpartition("/")[0]:
-            out[-1][1] = i
+    out = []
+    for port in ports:
+        head, _, n = port.rpartition("/")
+        if out and out[-1][1] == f"{head}/{int(n) - 1}":
+            out[-1][1] = port
         else:
-            out.append([i, i])
-    return " ".join(f"ethe {PORTS[a]}" + (f" to {PORTS[b]}" if a != b else "") for a, b in out)
+            out.append([port, port])
+    return " ".join(f"ethe {a}" + (f" to {b}" if a != b else "") for a, b in out)
 
 
 class Icx:
     """`strike` {command: what happens to it}: "refuse", "ignore" (no answer, no effect), "drop" (it takes effect, and then
     nothing can log in until restart()), "cut" (the session ends before it takes effect), or a function called instead."""
 
-    def __init__(self, host="127.0.0.1", port=0, up=("1/1/1", "1/1/13")):
-        self.run, self.up, self.release = fresh(), set(up), "08.0.95qT213"
+    def __init__(self, host="127.0.0.1", port=0, up=None, model="ICX7250-24P"):
+        self.compact = model == C12P
+        if up is None:
+            up = ("1/1/1", "1/1/5", "1/3/1", "1/3/2") if self.compact else ("1/1/1", "1/1/13")
+        self.run, self.up = fresh(MODELS[model]), set(up)
+        self.release = "08.0.95sT213" if self.compact else "08.0.95qT213"
+        self.sfp = "1/3/" if self.compact else "1/2/"
         self.flash = copy.deepcopy(self.run)
         self.strike, self.dead, self.typed, self.saves, self.t0 = {}, False, [], 0, time.time()
         self.closed, self.cleared = {}, []      # {port: why the switch closed it}, what `clear statistics` was typed for
@@ -157,11 +167,11 @@ class Icx:
                     p["tag"].discard(int(m[1]))
                     p["plain"] = None if p["plain"] == int(m[1]) else p["plain"]
                 return ""
-            if (m := re.fullmatch(r"interface ethernet (\S+)", cmd)) and m[1] in PORTS:
+            if (m := re.fullmatch(r"interface ethernet (\S+)", cmd)) and m[1] in self.run["ports"]:
                 mode.append(f"config-if-e1000-{m[1]}")
                 return ""
         elif at.startswith("config-vlan-"):
-            if (m := re.fullmatch(r"(no )?(un)?tagged ethernet (\S+)", cmd)) and m[3] in PORTS:
+            if (m := re.fullmatch(r"(no )?(un)?tagged ethernet (\S+)", cmd)) and m[3] in self.run["ports"]:
                 return self._member(int(at.rpartition("-")[2]), self.run["ports"][m[3]], m[3], not m[1], bool(m[2]))
             v = self.run["vlans"][int(at.rpartition("-")[2])]
             if m := re.fullmatch(r"(spanning-tree(?: 802-1w)?)(?: priority (\d+))?", cmd):
@@ -221,14 +231,34 @@ class Icx:
     def _show(self, cmd):
         ports, busy = self.run["ports"], int(time.time() - self.t0) + 1
         if cmd == "show version":
-            return f"    UNIT 1: compiled on Dec  4 2024 labeled as SPR08095q\n        SW: Version {self.release}\n" \
-                   f"  HW: Stackable ICX7250-24-HPOE\nSTACKID 1  system uptime is {busy // 60} minute(s) {busy % 60} second(s)\n"
+            hw = "ICX7150-C12-POE" if self.compact else "ICX7250-24-HPOE"
+            return f"        SW: Version {self.release}\n  HW: Stackable {hw}\n" \
+                   f"STACKID 1  system uptime is {busy // 60} minute(s) {busy % 60} second(s)\n"
+        if self.compact:
+            if cmd == "show cpu":
+                return "1 percent busy, from 103 sec ago\n1   sec avg:  4 percent busy\n5   sec avg:  5 percent busy\n"
+            if cmd == "show memory":
+                return ("Stack unit 1:\nTotal DRAM: 1021218816 bytes\n"
+                        "  Dynamic memory: 1021218816 bytes total, 477446144 bytes free, 53% used\n")
+            if cmd == "show chassis":
+                return ("The stack unit 1 chassis info:\nFanless model\n"
+                        "Slot 1 Current Temperature: 69.0 deg-C (Sensor 1), 10.0 deg-C (Sensor 2), "
+                        "52.5 deg-C (Sensor 3), 54.2 deg-C (Sensor 4)\nSlot 2 Current Temperature: NA\n"
+                        "Slot 3 Current Temperature: NA\n\tWarning level.......: 100.0 deg-C\n\tShutdown level......: 109.0 deg-C\n")
+            if cmd == "show lldp local-info":
+                return "".join(f"Local port: {n}\n  + Chassis ID (MAC address): 0200.0000.0abc\n" for n in ports)
+            if cmd == "show lldp neighbors detail" and self._speed("1/3/2"):
+                return ('Local port: 1/3/2\n  Neighbor: 0200.0000.0def, TTL 120 seconds\n'
+                        '    + Chassis ID (locally assigned): "02:00:00:00:0d:ef"\n'
+                        '    + Port ID (MAC address): 0200.0000.0dee\n    + Port description    : "eth10"\n')
+            if cmd == "show inline power":
+                return self._compact_power(ports)
         if cmd == "show interfaces":
             return "".join(self._interface(n, p, busy) for n, p in ports.items())
         if cmd == "show interfaces brief":
             return "\nPort       Link    State   Dupl Speed Trunk Tag Pvid Pri MAC             Name\n" + "".join(
                 f"{n:<10} {'ERR-DIS' if n in self.closed else ('Up' if n in self.up else 'Down') if p['on'] else 'Disable':<7} "
-                f"{'Forward Full 1G   ' if p['on'] and n in self.up else 'None    None None '} None  {'Yes' if p['tag'] else 'No':<3} "
+                f"{'Forward Full ' + speed if (speed := self._speed(n)) else 'None    None None':<18} None  {'Yes' if p['tag'] else 'No':<3} "
                 f"{'N/A' if p['plain'] == OUT else p['plain'] or 1:<4} 0   0200.0000.{i:04x}  {p['name'][:9]}\n" for i, (n, p) in enumerate(ports.items(), 1))
         if cmd == "show running-config vlan":
             out = ""
@@ -261,13 +291,35 @@ class Icx:
                 for n, p in ports.items() if n.startswith("1/1/"))
         return "" if cmd == "show lldp neighbors detail" else None
 
+    def _compact_power(self, ports):
+        rows, total = [], 0
+        for name, p in ports.items():
+            if not name.startswith("1/1/"):
+                continue
+            enabled = not p["poe"].startswith("no")
+            linked = enabled and name in self.up
+            powered = linked and name == "1/1/5"
+            total += 15400 if powered else 0
+            rows.append(f"{name:>7}\t{'On' if enabled else 'Off'}\t{'On' if powered else 'Non-PD' if linked else 'Off'}"
+                        f"\t{2500 if powered else 0:>9} {15400 if powered else 0:>10}  {'2P-IEEE' if powered else 'n/a'}"
+                        "      n/a            3  n/a\n")
+        return f"Power Capacity:    \tTotal is 124000 mWatts. Current Free is {124000 - total} mWatts.\n" + "".join(rows)
+
+    def _speed(self, name):
+        if name not in self.up or name in self.closed or not self.run["ports"][name]["on"]:
+            return ""
+        if self.compact and name == "1/1/5":
+            return "100M"
+        return "10G" if name.startswith(self.sfp) else "1G"
+
     def _interface(self, name, p, busy):
-        up, kind = p["on"] and name in self.up and name not in self.closed, "10GigabitEthernet" if name.startswith("1/2/") else "GigabitEthernet"
+        speed = self._speed(name)
+        up, kind = bool(speed), "10GigabitEthernet" if name.startswith(self.sfp) else "GigabitEthernet"
         n = busy * 125000 * up
         state = f"ERR-DISABLED ({self.closed[name]})" if name in self.closed else "up" if up else "down" if p["on"] else "disabled"
         return (f"{kind}{name} is {state}, line protocol is {'up' if up else 'down'}\n"
                 f"  Hardware is {kind}, address is 0200.0000.0101 (bia 0200.0000.0101)\n"
-                f"  Configured speed auto, actual {'1Gbit' if up else 'unknown'}, configured duplex fdx, actual {'fdx' if up else 'unknown'}\n"
+                f"  Configured speed auto, actual {speed + 'bit' if up else 'unknown'}, configured duplex fdx, actual {'fdx' if up else 'unknown'}\n"
                 f"  Untagged member of L2 VLAN {p['plain'] or 1}, port state is {'FORWARDING' if up else 'BLOCKING'}\n"
                 "  BPDU guard is Disabled, ROOT protect is Disabled, Designated protect is Disabled\n"
                 "  STP configured to ON, priority is level0, mac-learning is enabled\n"
@@ -279,9 +331,10 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser()
     args.add_argument("--listen", default="127.0.0.1")
     args.add_argument("--port", type=int, default=2022)
+    args.add_argument("--model", choices=MODELS, default="ICX7250-24P")
     args = args.parse_args()
-    switch = Icx(args.listen, args.port)
-    print(f"an ICX7250-24P on {args.listen}:{switch.port}", flush=True)
+    switch = Icx(args.listen, args.port, model=args.model)
+    print(f"an {args.model} on {args.listen}:{switch.port}", flush=True)
     seen = 0
     while True:
         time.sleep(1)
