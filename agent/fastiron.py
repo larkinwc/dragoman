@@ -52,6 +52,7 @@ class Writer(Cli):
     """The session that changes the switch. Its prompt also names the mode: "SSH@host(config-vlan-10)#"."""
     allowed = re.compile(r"skip-page-display|configure terminal|end|exit|enable|disable|(?:no )?vlan \d+|vlan \d+ by port"
                          r"|interface ethernet [\d/]+|(?:no )?(?:un)?tagged ethernet [\d/]+|no port-name"
+                         r"|no speed-duplex|speed-duplex (?:10-(?:half|full)|100-(?:half|full)|1000-full|10g-full)"
                          r"|port-name (?:[^\x00-\x20\"\\?!|]{1,%d}|\"[^\x00-\x1f\"\\?!|]{1,%d}\")|write memory"
                          r"|(?:no )?(?:spanning-tree(?: 802-1w admin-edge-port)?|stp-bpdu-guard|loop-detection|protected-port|inline power)"
                          r"|spanning-tree 802-1w|spanning-tree (?:802-1w )?priority \d+|(?:no )?multicast (?:active|passive)"
@@ -106,6 +107,7 @@ def interfaces(text):
             "enabled": admin != "disabled", "up": admin == "up" and line == "up",
             "speed": int(float(speed[1]) * UNITS[speed[2].lower()]) if speed else 0,
             "full": not re.search(r"actual hdx", body), "fast": bool(re.match(r"[1-9]\d+G", kind)),
+            "kind": kind, "auto": bool(re.search(r"Configured speed auto\b", body, re.I)),
             "name": name[1].strip() if name else "", "state": state[1].upper() if state else "",
             "guard": "BPDU guard is Enabled" in body, "stp": "STP configured to OFF" not in body,
             "error": why.strip(" ()") or "unknown" if admin == "ERR-DISABLED" else "",
@@ -318,8 +320,9 @@ def states(text, found, default, mine):
         lines = mine.get(p, [])
         flags = {field: command in lines for field, command in plan.FLAGS if field != "stp"}
         poe = next((x for x in lines if re.fullmatch(r"(no )?inline power\b.*", x)), "")
+        speed = next((x.removeprefix("speed-duplex ").lower() for x in lines if x.startswith("speed-duplex ")), "")
         out[p] = plan.State(plain.get(p, default), frozenset(v for v, members in tagged.items() if p in members), i["enabled"],
-                            i["name"], stp="no spanning-tree" not in lines, poe=poe, **flags)
+                            i["name"], stp="no spanning-tree" not in lines, poe=poe, speed="" if speed == "auto" else speed, **flags)
     return out
 
 
@@ -349,7 +352,7 @@ def rows(ports, found, table):
         state = STATES.get(i["state"])
         role = None if state is None else "alternate" if state == "discarding" else "designated"
         out.append(polled.row(idx, i["name"] or name, i["up"], i["speed"], i["fast"], i["full"], i["enabled"],
-                              table.get(name, []), i["counters"], **polled.stp_fields(role, state, 0, False, i["up"])))
+                              table.get(name, []), i["counters"], autoneg=i["auto"], **polled.stp_fields(role, state, 0, False, i["up"])))
         # UniFi's own reasons: 1 loop protection, 2 BPDU guard (docs/protocol.md); its Re-enable is port_recovery().
         if reason := 2 if "bpdu" in i["error"].lower() else 1 if "loop" in i["error"].lower() else None:
             out[-1].update(error_disabled=True, error_disabled_reason=reason)
@@ -360,7 +363,8 @@ class FastIronBackend(CliWriteBackend):
     label, docs = "fastiron", "docs/fastiron.md"
     cli = Cli
     prefix, writer, plan, save_command = "FASTIRON", Writer, plan, "write memory"
-    features = CliWriteBackend.features | {"stp", "stp-bpdu-guard", "stp-auto-edge", "loop-protection", "isolation", "igmp-snooping"}
+    features = CliWriteBackend.features | {"stp", "stp-bpdu-guard", "stp-auto-edge", "loop-protection", "isolation",
+                                           "igmp-snooping", "port-speed"}
     optional = frozenset({"igmp-snooping"})
 
     def __init__(self, state_dir, mac=None):
@@ -538,21 +542,47 @@ class FastIronBackend(CliWriteBackend):
             return live
         self._default, self._addressed, self._version = default_vlan(vlan), addressed(vlan), version(a["show version"])
         self._now = states(vlan, found, self._default, details(a[INTERFACES]))
+        self._kinds = {p: i["kind"] for p, i in found.items()}
+        # These are physical copper uplink ports, not necessarily FASTIRON_UPLINK.
+        self._full_only = {p for p in found if re.fullmatch(r"\d+/2/[12]", p)} if re.search(
+            r"\bICX7[12]50\b", a["show version"]) else set()
         self._up = {i for i, p in enumerate(self.ports, start=1) if p in found and found[p]["up"]}
         ports = {}
         for i, p in live.ports.items():
             if s := self._now.get(self.ports[i - 1]):
                 p = p._replace(native=s.native, tagged=s.tagged - {s.native}, edge="enabled" if s.edge else "auto", guard=s.guard,
-                               stp=s.stp, loop=s.loop, isolated=s.isolated, poe=s.poe != plan.POE_OFF if i in self._poe else None)
+                               stp=s.stp, loop=s.loop, isolated=s.isolated, poe=s.poe != plan.POE_OFF if i in self._poe else None,
+                               speed=plan.SPEEDS.get(s.speed))
+                if s.speed not in plan.SPEEDS and not p.odd:
+                    p = p._replace(odd="using a speed-duplex mode the agent cannot restore")
             ports[i] = p
         trees = {k: s for k, s in self._now.items() if isinstance(s, plan.Vlan) and s.stp}
         first = trees.get(f"vlan {self._default}") or next(iter(trees.values()), None)
         return live._replace(ports=ports, priority=first.priority if first else None, snoop=frozenset(
             (int(k[5:]), s.multicast == "active") for k, s in self._now.items() if isinstance(s, plan.Vlan) and s.multicast))
 
+    def _readable(self, states):
+        # A transaction from before speed support cannot have changed it, even on a port it touched.
+        for port, s in states.items():
+            if isinstance(s, plan.State) and s.speed is None and port in self._now:
+                states[port] = s._replace(speed=self._now[port].speed)
+        return states
+
+    def adopted(self):
+        super().adopted()
+        if "forced" in self._note:
+            self._write_note(forced=None)
+
+    def _confirmed(self, before):
+        # A matching speed already set by hand is not ours to clear on Auto.
+        forced = self._note.get("forced", {})
+        owned = {p: self._now[p].speed for p in self.ports if self._now[p].speed and before[p].speed is not None
+                 and (before[p].speed != self._now[p].speed or forced.get(p) == self._now[p].speed)}
+        super()._confirmed(before, forced=owned or None)
+
     def fit(self, want, notes):
         """What an ICX cannot do, or the agent does not read, replaced by what the switch has."""
-        asked = dict(line.partition("=")[::2] for line in (self._cfg or "").split("\n"))
+        asked = {k.strip(): v.strip() for line in (self._cfg or "").split("\n") for k, sep, v in [line.partition("=")] if sep}
         modes = backend.poe_modes(asked, [i for i in self._poe if f"switch.port.{i}.poe" in asked])
         if self.read_only:
             notes += [f"port {i}: PoE {mode} is not set, as this backend only reads" for i, mode in modes.items()
@@ -562,6 +592,12 @@ class FastIronBackend(CliWriteBackend):
         for i, p in want.ports.items():
             if s := self._now.get(self.ports[i - 1]):
                 name = re.sub(r"[!|]", "", p.name or "")[:NAME_MAX].strip()
+                # Network 10.6 omits autoneg on Auto. Only clear a speed we set on this physical port in this adoption.
+                prefix = f"switch.port.{i}."
+                if s.speed and not p.speed and asked.get(prefix + "autoneg") != "enabled":
+                    owned = self._note.get("forced", {}).get(self.ports[i - 1]) == s.speed
+                    if not owned or self.first.held or prefix + "name" not in asked or prefix + "autoneg" in asked:
+                        p = p._replace(speed=plan.SPEEDS.get(s.speed))
                 p = p._replace(name=name if name and (i, name) not in self._cut_names else portcfg.clean_name(s.name),
                                edge="enabled" if p.edge == "enabled" else "auto",
                                poe=None if i not in self._poe else modes[i] != "off" if i in modes else s.poe != plan.POE_OFF)
@@ -577,8 +613,16 @@ class FastIronBackend(CliWriteBackend):
             isinstance(s, plan.Vlan) and s.stp for s in self._now.values()) else None)
 
     def cannot(self, want, live):
-        return plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._default, self._addressed,
-                             self._version)
+        out = plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._default, self._addressed,
+                            self._version)
+        for i, w in want.ports.items():
+            if w.speed and w.speed != live.ports[i].speed:
+                port = self.ports[i - 1]
+                kind = self._kinds.get(port)
+                allowed = (10, 100) if kind == "GigabitEthernet" else (1000, 10000) if kind == "10GigabitEthernet" else ()
+                if w.speed not in plan.FORCE or w.speed[0] not in allowed or not w.speed[1] and port in self._full_only:
+                    out.append(f"port {i}: cannot force {w.speed[0]} Mbit/s with that port type and duplex")
+        return out
 
     def not_saved(self, said):
         # An ICX7250 on 08.0.95q says nothing when it has saved; others say "Write startup-config done.".

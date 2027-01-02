@@ -20,6 +20,7 @@ from tests.test_portcfg import cfg
 NETS = [(1, "untagged"), (20, "exclude"), (30, "exclude")]
 IN20 = {"pvid": 20, "@1": "exclude", "@2": "untagged"}
 CHANGE = {5: {**IN20, "@3": "tagged", "name": "Bob's desk!"}, 7: {"status": "disabled"}}
+SPEED = {"autoneg": "disabled", "speed": 100, "duplex": "disabled"}
 
 
 PLAIN = {"on": True, "name": "", "plain": None, "tag": set(), "lines": set(), "poe": ""}     # a port after a factory reset
@@ -66,6 +67,15 @@ class SwitchTest(unittest.TestCase):
 
 class Compact(SwitchTest):
     model = "ICX7150-C12P"
+
+    def test_copper_uplink_slots_need_full_duplex_even_when_remapped(self):
+        b = self.ready(FASTIRON_PORTS="1/1/1,1/2/1-2,1/1/5", FASTIRON_UPLINK="1")
+        for i in (2, 3):
+            for speed in (10, 100):
+                self.refused(b, config({i: {**SPEED, "speed": speed}}), "cannot force")
+        self.assertTrue(b.apply(config({2: {**SPEED, "duplex": "enabled"}, 4: SPEED})))
+        self.assertEqual(self.sw.run["ports"]["1/2/1"]["lines"], {"speed-duplex 100-full"})
+        self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], {"speed-duplex 100-half"})
 
     def test_mixed_ports_power_and_sensors(self):
         b = self.backend(FASTIRON_UPLINK="16", FASTIRON_POE="1")
@@ -267,6 +277,75 @@ class Writing(SwitchTest):
         self.assertEqual(self.sw.typed, [])
         ports = b.seeder.seed.call_args[0][0]
         self.assertEqual((set(ports), ports[11]["native"], ports[11]["tagged"]), ({11}, 1, {6}))
+
+    def test_port_speed_duplex_and_auto(self):
+        b = self.ready(FASTIRON_PROTECT="6")
+        self.sw.up.add("1/1/5")
+        self.assertTrue(b.apply(config({5: SPEED, 25: {"autoneg": "disabled", "speed": 10000}})))
+        self.assertEqual(self.port("1/1/5")["lines"], {"speed-duplex 100-half"})
+        self.assertEqual(self.port("1/2/1")["lines"], {"speed-duplex 10g-full"})
+        row = b.read_state()[0][4]
+        self.assertEqual((row["speed"], row["full_duplex"], row["autoneg"]), (100, False, False))
+        self.assertTrue(b.apply(config({5: {"autoneg": "enabled"}, 25: {"autoneg": "enabled"}})))
+        self.assertEqual((self.port("1/1/5"), self.port("1/2/1")), (PLAIN, PLAIN))
+        self.assertTrue(b.read_state()[0][4]["autoneg"])
+        self.refused(b, config({13: SPEED}), "uplink")
+        self.refused(b, config({6: SPEED}), "FASTIRON_PROTECT")
+        for i, speed in ((5, 1000), (25, 100), (5, "100;reload")):
+            self.refused(b, config({i: {**SPEED, "speed": speed, "duplex": "enabled"}}), "cannot force")
+        self.port("1/1/13")["lines"].add("speed-duplex 100-full")
+        self.refused(b, config({13: {"autoneg": "enabled"}}), "uplink")
+        self.port("1/1/6")["lines"].add("speed-duplex 1000-full-master")
+        self.refused(b, config(CHANGE), "cannot restore")
+
+    def test_auto_omits_autoneg_but_only_resets_a_speed_the_agent_set(self):
+        b = self.ready()
+        self.port("1/1/6")["lines"].add("speed-duplex 100-half")
+        forced = config({5: SPEED, 6: SPEED, 7: SPEED})
+        with mock.patch.object(b, "_read_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.apply(forced)
+        self.assertTrue(self.backend().apply(forced))  # interrupted after writing, before confirmation
+        self.port("1/1/7")["lines"] = {"speed-duplex 10-full"}
+        auto = config({i: {"name": f"Port {i}"} for i in (5, 6, 7)})
+        self.assertTrue(self.backend().apply(auto))
+        self.assertEqual([self.port(f"1/1/{i}")["lines"] for i in (5, 6, 7)],
+                         [set(), {"speed-duplex 100-half"}, {"speed-duplex 10-full"}])
+        b = self.backend()
+        self.assertTrue(b.apply(forced))
+        b.adopted()
+        self.assertTrue(b.apply(auto))
+        self.assertEqual(self.port("1/1/5")["lines"], {"speed-duplex 100-half"})
+
+    def test_speed_rollback_restores_manual_mode_and_an_old_journal_leaves_it_alone(self):
+        b = self.ready()
+        self.port("1/1/5")["lines"].add("speed-duplex 10-full")
+        self.sw.strike["disable"] = "refuse"
+        self.assertIs(b.apply(config({5: SPEED, 6: {"status": "disabled"}})), False)
+        self.assertEqual(self.port("1/1/5")["lines"], {"speed-duplex 10-full"})
+        self.assertEqual(self.sw.saves, 0)
+        self.sw.strike.clear()
+        with mock.patch.object(b, "_read_back", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            b.apply(config({5: {"status": "disabled"}, 6: {"status": "disabled"}}))
+        # Earlier journals didn't store speeds. Lose half the change to force an undo on restart.
+        for key in ("before", "goal"):
+            for name, state in b._note[key].items():
+                if not name.startswith("vlan "):
+                    state.pop()
+        b._write_note()
+        self.port("1/1/6")["on"] = True
+        self.assertFalse(self.backend().unsettled())
+        self.assertTrue(self.port("1/1/5")["on"])
+        self.assertEqual(self.port("1/1/5")["lines"], {"speed-duplex 10-full"})
+
+    def test_speed_upgrade_holds_a_forced_speed_until_it_matches(self):
+        b = self.ready()
+        b._write_note(offers=sorted(b.offers - {"port-speed"}))
+        b = self.backend()
+        self.assertIs(b.apply(config({5: SPEED}, NETS[:1])), lifecycle.HELD)
+        self.assertEqual(self.sw.typed, [])
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.assertTrue(b.apply(config({5: SPEED}, NETS[:1])))
+        self.assertEqual(self.port("1/1/5")["lines"], {"speed-duplex 100-half"})
 
     def test_adding_temperature_reporting_keeps_the_saved_config_and_does_not_hold_changes(self):
         b = self.ready()
@@ -557,7 +636,8 @@ class Writing(SwitchTest):
             w._send(good)
         for bad in ("no vlan 1 by port", "spanning-tree single", "clear statistics dos-attack", "reload", "erase startup-config", "no vlan 1\nreload", "port-name a b", 'port-name "a" b', 'port-name "a\nb"',
                     "username x password y", "copy running-config tftp", "show running-config", "no interface ethernet 1/1/1",
-                    "ip address 192.0.2.1/24", "write memory ", "vlan 10 name x by port"):
+                    "ip address 192.0.2.1/24", "write memory ", "vlan 10 name x by port", "speed-duplex 10g-half",
+                    "speed-duplex 100-full\nreload"):
             with self.subTest(bad), self.assertRaises(fastiron.CliError):
                 w._send(bad)
 

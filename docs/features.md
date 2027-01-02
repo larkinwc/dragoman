@@ -16,7 +16,7 @@ patched driver or extra packages ([`switch.md`](switch.md#which-features)).
 | VLANs, tagged and untagged | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Port on or off | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Port names | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Port speed | ✅ | ✅ | – | – | ✅ | ✅ | – | – |
+| Port speed | ✅ | ✅ | – | – | ✅ | ✅ | ✅ | – |
 | Spanning tree | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Edge ports, BPDU guard | ✅ | ✅ | ✅ | ✅ | – | ✅ | ✅ | ✅ |
 | Loop protection | ✅ | ✅ | ✅ | – | – | ✅ | ✅ | – |
