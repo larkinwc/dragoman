@@ -554,7 +554,7 @@ class FastIronBackend(CliWriteBackend):
                                stp=s.stp, loop=s.loop, isolated=s.isolated, poe=s.poe != plan.POE_OFF if i in self._poe else None,
                                speed=plan.SPEEDS.get(s.speed))
                 if s.speed not in plan.SPEEDS and not p.odd:
-                    p = p._replace(odd="using a speed-duplex mode the agent cannot restore")
+                    p = p._replace(odd=plan.UNKNOWN_SPEED)
             ports[i] = p
         trees = {k: s for k, s in self._now.items() if isinstance(s, plan.Vlan) and s.stp}
         first = trees.get(f"vlan {self._default}") or next(iter(trees.values()), None)
@@ -595,9 +595,15 @@ class FastIronBackend(CliWriteBackend):
                 # Network 10.6 omits autoneg on Auto. Only clear a speed we set on this physical port in this adoption.
                 prefix = f"switch.port.{i}."
                 if s.speed and not p.speed and asked.get(prefix + "autoneg") != "enabled":
+                    auto = prefix + "name" in asked and prefix + "autoneg" not in asked
                     owned = self._note.get("forced", {}).get(self.ports[i - 1]) == s.speed
-                    if not owned or self.first.held or prefix + "name" not in asked or prefix + "autoneg" in asked:
-                        p = p._replace(speed=plan.SPEEDS.get(s.speed))
+                    if s.speed not in plan.SPEEDS:
+                        # Match only the speed limitation, never a stacking port or a LAG.
+                        p = p._replace(odd=plan.UNKNOWN_SPEED)
+                    elif not owned or self.first.held or not auto:
+                        p = p._replace(speed=plan.SPEEDS[s.speed])
+                        if auto and not owned:
+                            notes.append(f"port {i}: keeps {s.speed}, which was set on the switch; clear it there with `no speed-duplex`")
                 p = p._replace(name=name if name and (i, name) not in self._cut_names else portcfg.clean_name(s.name),
                                edge="enabled" if p.edge == "enabled" else "auto",
                                poe=None if i not in self._poe else modes[i] != "off" if i in modes else s.poe != plan.POE_OFF)

@@ -295,8 +295,28 @@ class Writing(SwitchTest):
             self.refused(b, config({i: {**SPEED, "speed": speed, "duplex": "enabled"}}), "cannot force")
         self.port("1/1/13")["lines"].add("speed-duplex 100-full")
         self.refused(b, config({13: {"autoneg": "enabled"}}), "uplink")
-        self.port("1/1/6")["lines"].add("speed-duplex 1000-full-master")
-        self.refused(b, config(CHANGE), "cannot restore")
+
+    def test_an_untranslated_speed_does_not_block_other_changes(self):
+        mode = "speed-duplex 1000-full-master"
+        self.port("1/1/6")["lines"].add(mode)
+        b = self.ready()
+        self.assertTrue(b.apply(config({5: SPEED, 6: {"name": "Desk"}})))
+        self.assertEqual(self.port("1/1/5")["lines"], {"speed-duplex 100-half"})
+        self.assertEqual(self.port("1/1/6")["name"], "Desk")
+        self.assertEqual(self.port("1/1/6")["lines"], {mode})
+        for request in (SPEED, {"autoneg": "enabled"}):
+            self.refused(b, config({6: {"name": "Desk", **request}}), "cannot restore")
+        self.assertEqual(self.port("1/1/6")["lines"], {mode})
+
+    def test_auto_explains_a_speed_kept_on_the_switch(self):
+        self.port("1/1/6")["lines"].add("speed-duplex 100-half")
+        b = self.ready()
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({6: {"name": "Port 6"}}, NETS[:1])))
+        self.assertIn("port 6: keeps 100-half, which was set on the switch; clear it there with `no speed-duplex`",
+                      "\n".join(logs.output))
+        self.assertEqual(self.port("1/1/6")["lines"], {"speed-duplex 100-half"})
+        self.assertEqual(self.sw.typed, [])
 
     def test_auto_omits_autoneg_but_only_resets_a_speed_the_agent_set(self):
         b = self.ready()

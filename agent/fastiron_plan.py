@@ -13,6 +13,7 @@ import portcfg
 SPEEDS = {"": None, "10-half": (10, False), "10-full": (10, True), "100-half": (100, False),
           "100-full": (100, True), "1000-full": (1000, True), "10g-full": (10000, True)}
 FORCE = {value: key for key, value in SPEEDS.items()}
+UNKNOWN_SPEED = "using a speed-duplex mode the agent cannot restore"
 
 
 class State(NamedTuple):
@@ -68,7 +69,7 @@ def goal(mapped, want, live, now, default):
         w, s = want.ports[idx], now[port]
         poe = s.poe if w.poe is None or w.poe == (s.poe != POE_OFF) else POE_ON if w.poe else POE_OFF
         out[port] = State(w.native, frozenset(w.tagged), w.enabled, w.name or "", w.edge == "enabled", w.guard, w.stp, w.loop,
-                          w.isolated, poe, FORCE[w.speed])
+                          w.isolated, poe, s.speed if s.speed not in SPEEDS else FORCE[w.speed])
     snoop = None if want.snoop is None else dict(want.snoop)
     for v in want.vlans | (live.vlans or frozenset()):
         s = now.get(f"vlan {v}") or Vlan(now.get(f"vlan {default}", Vlan()).stp)
@@ -189,7 +190,9 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
         w, l, s = want.ports[idx], live.ports[idx], now.get(port)
         if s is None:
             out.append(f"port {idx} ({port}) is not on the switch")
-        elif l.odd:
+        elif l.odd == UNKNOWN_SPEED and w.odd != l.odd:
+            out.append(f"port {idx} ({port}) is {UNKNOWN_SPEED}: change its speed on the switch")
+        elif l.odd and l.odd != UNKNOWN_SPEED:
             out.append(f"port {idx} ({port}) is {l.odd}, which the agent does not change: map the other ports with FASTIRON_PORTS")
         elif w.native is None and not w.tagged:
             out.append(f"port {idx} would have no VLAN at all")

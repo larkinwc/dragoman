@@ -166,7 +166,7 @@ whole, with the reason in the log. A new network in UniFi is a change too: it is
 | bridge priority | `spanning-tree 802-1w priority` in every VLAN that has spanning tree on |
 | port name | `port-name`, up to 64 characters, without `!` and `|`. A port with UniFi's default name keeps the switch's |
 | port disabled | `disable`, `enable` |
-| speed and duplex | `speed-duplex`, `no speed-duplex` for the port default |
+| speed and duplex *(next release)* | `speed-duplex`, `no speed-duplex` for the port default |
 | spanning tree off on a port | `no spanning-tree` |
 | edge port, BPDU guard | `spanning-tree 802-1w admin-edge-port`, `stp-bpdu-guard`. "Auto" and "disabled" are both the switch's default |
 | loop protection | `loop-detection` |
@@ -189,8 +189,10 @@ for your port and optic. **A wrong speed can take a link down.** Match both ends
 `FASTIRON_UPLINK`, including a return to Auto.
 
 Network 10.6 omits `autoneg` on Auto. For a named port the agent then clears only a speed it set itself during this
-adoption and that the port still has. It remembers those settings across restarts. An explicit `autoneg=enabled`
-also clears a speed set by hand. A mode the agent cannot restore, such as `1000-full-master`, blocks changes.
+adoption and that the port still has. It remembers those settings across restarts. If the speed was set by hand,
+the log says how to clear it on the switch. An explicit `autoneg=enabled` also clears a supported speed set by hand.
+A mode the agent cannot restore, such as `1000-full-master`, stays as it is. The agent refuses a request to change
+that port's speed, but can still change its other settings and the other ports.
 
 Not translated, and not offered to the controller: link aggregation, storm control, jumbo frames, Restart. VLANs that
 UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
