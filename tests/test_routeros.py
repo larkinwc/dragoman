@@ -40,6 +40,7 @@ class FakeSwitch:
             "/system/resource": {"uptime": "1d2h3m4s", "cpu-load": "7", "total-memory": "1000", "free-memory": "400"},
         }
         self.calls, self.refuse, self.n, self.scripts = [], None, 0, []
+        self.links = {"*1": {"name": "ether1", "rate": "2.5Gbps", "full-duplex": "true"}}
         self.shared, self.on_shared = False, []
         self.root = {"root-bridge": "false", "bridge-id": "0x8000.02:00:00:00:00:1E",
                      "root-bridge-id": "0x1000.02:00:00:00:00:EE"}
@@ -70,10 +71,13 @@ class FakeSwitch:
             return [{"name": "ether1", "poe-out": "auto-on", "poe-out-status": "powered-on", "poe-out-voltage": "53.1V",
                      "poe-out-current": "120mA", "poe-out-power": "6.3W"},
                     {"name": "ether2", "poe-out": "off", "poe-out-status": "disabled"}]
-        if path.endswith("/monitor"):
-            return [{"name": "ether1", "rate": "2.5Gbps", "full-duplex": "true"}] if "ethernet" in path else \
-                [{"interface": "ether1", "role": "root-port", "forwarding": "true", "actual-path-cost": "8000",
-                  "edge-port": "false"}]
+        if path == "/interface/ethernet/monitor":
+            fields = body[".proplist"].split(",")
+            return [{k: v for k, v in self.links[key].items() if k in fields}
+                    for key in body[".id"].split(",") if key in self.links]
+        if path == "/interface/bridge/port/monitor":
+            return [{"interface": "ether1", "role": "root-port", "forwarding": "true", "actual-path-cost": "8000",
+                     "edge-port": "false"}]
         if method == "POST":
             return []
         if method == "GET" and only:
@@ -791,7 +795,37 @@ class ReadOnlyTest(unittest.TestCase):
         self.b.tick()
         self.assertEqual(self.pauses, [])
 
-    def test_only_ports_with_a_link_are_asked_for_their_rate(self):
+    def test_a_module_without_a_link_and_its_removal(self):
+        self.b.read_every = 0
+        self.sw.menus["/interface"][1].update({"default-name": "sfp-sfpplus1", "running": "false"})
+        module = self.sw.links["*2"] = {"name": "ether2", "sfp-module-present": "true", "sfp-vendor-name": " Vendor ",
+                                       "sfp-vendor-part-number": "10G-SR", "sfp-vendor-revision": "02",
+                                       "sfp-vendor-serial": "ABC"}
+        self.b.tick()
+        copper, cage, _ = self.b.table()
+        self.assertNotIn("sfp_found", copper)
+        self.assertEqual((cage["up"], cage["speed"]), (False, 0))
+        self.assertEqual({k: v for k, v in cage.items() if k.startswith("sfp_")},
+                         {"sfp_found": True, "sfp_vendor": "Vendor", "sfp_part": "10G-SR", "sfp_rev": "02", "sfp_serial": "ABC"})
+        module["sfp-module-present"] = "false"
+        self.b.tick()
+        self.assertEqual({k: v for k, v in self.b.table()[1].items() if k.startswith("sfp_")}, {"sfp_found": False})
+
+    def test_only_the_readings_the_module_gives(self):
+        for i, port in enumerate(self.sw.menus["/interface"][1:], 1):
+            port["default-name"] = f"sfp-sfpplus{i}"
+        self.sw.links["*2"] = {"name": "ether2", "rate": "10Gbps", "sfp-module-present": "true",
+                               "sfp-temperature": "34C", "sfp-tx-power": "-2.31", "sfp-rx-power": "-7.5dBm",
+                               "sfp-tx-bias-current": "7.1mA"}
+        self.sw.links["*3"] = {"name": "ether3", "rate": "1Gbps", "sfp-temperature": "0", "sfp-rx-power": "N/A",
+                               "sfp-tx-power": "bad", "sfp-vendor-serial": " "}
+        self.b.tick()
+        _, optic, older = self.b.table()
+        self.assertEqual((optic["speed"], optic["sfp_temperature"], optic["sfp_txpower"], optic["sfp_rxpower"],
+                          optic["sfp_current"]), (10000, 34, -2.31, -7.5, 7.1))
+        self.assertEqual({k: v for k, v in older.items() if k.startswith("sfp_")}, {"sfp_found": True, "sfp_temperature": 0})
+
+    def test_only_linked_copper_ports_are_asked_for_their_rate(self):
         self.sw.menus["/interface"][1]["running"] = "false"
         self.b.tick()
         monitored = next(c for c in self.sw.calls if c[1] == "/interface/ethernet/monitor")
