@@ -106,7 +106,8 @@ Otherwise, clients elsewhere on the network, including Wi-Fi clients, can appear
 A guessed uplink still shows its clients. LLDP neighbours are reported separately, including a UDM Pro that
 advertises its chassis MAC as a locally assigned ID. The port ID can be a different MAC.
 The clients of a link aggregation are shown on its first port with a link. A command the switch refuses leaves its part
-empty and is logged once. The agent compares each temperature with its own warning level, not another unit's.
+empty and is logged once. The agent reports overheating support only when it can compare a current temperature
+with its own warning level, not another unit's. This reading does not hold configuration changes after an upgrade.
 Fan speed steps aren't percentages, so it leaves out fan speed. The spanning-tree root port and aggregations as such
 are not read. It reads the switch before every inform, about every 15 to 35 seconds as the controller asks, over a new login each time: the
 controller works the traffic rates out from the counters of two informs, and shows 0 when they have not moved.

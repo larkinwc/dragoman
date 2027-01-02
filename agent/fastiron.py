@@ -13,6 +13,7 @@ import re
 import time
 
 import backend
+import capabilities
 import clishell
 import fastiron_health as health
 import fastiron_plan as plan
@@ -340,6 +341,11 @@ class FastIronBackend(CliWriteBackend):
     @property
     def offers(self):
         return self.features | ({"poe"} if self.poe else set())
+
+    def capabilities(self):
+        # A sensor reading earns an inform bit, not a new config offer that would hold an upgrade.
+        features = self.features | {"overheating"} if "overheating" in self._env else self.features
+        return capabilities.inform_fields(features, **self.limits)
 
     def _map(self, found):
         """The port map of "auto", made once and logged so it can be checked: every port but the stacking ones."""

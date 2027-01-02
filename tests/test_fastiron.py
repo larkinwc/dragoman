@@ -12,6 +12,7 @@ import tests.util  # noqa: F401  (puts agent/ on the path)
 import asyncssh
 
 import backend
+import capabilities
 import clishell
 import dragoman
 import fastiron
@@ -311,6 +312,24 @@ class Reading(unittest.TestCase):
         self.assertEqual(report["sys_stats"]["mem_used"], 2000000)
         self.assertEqual((report["general_temperature"], report["has_fan"]), (54, False))
         self.assertNotIn("fan_level", report)
+        self.assertFalse(report["sys_error_caps"] & capabilities.SYSERR_OVERHEATING)  # no warning level
+
+    def test_overheating_claim_follows_the_reading_not_the_alarm(self):
+        state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
+        for read_only in ("0", "1"):
+            s = Switch()
+            b = self.backend(s, FASTIRON_READ_ONLY=read_only)
+            answers = {cmd: text(name) for cmd, name in s.answers.items()}
+            for temp, hot in [(54, False), (70, True), (None, False)]:
+                with self.subTest(read_only=read_only, temp=temp):
+                    answers["show chassis"] = (f"Slot 1 Current Temperature: {temp} deg-C\nWarning level: 70 deg-C"
+                                               if temp is not None else "")
+                    with mock.patch.object(b, "_get", return_value=answers):
+                        b._read_t = 0
+                        b.tick()
+                    report = dragoman.payload(state, b, "192.0.2.2")
+                    self.assertEqual(bool(report["sys_error_caps"] & capabilities.SYSERR_OVERHEATING), temp is not None)
+                    self.assertIs(report["overheating"], hot)
 
     def test_own_chassis_not_the_neighbours_in_the_inform(self):
         s = Switch(refuse=("show lldp local-info",))
