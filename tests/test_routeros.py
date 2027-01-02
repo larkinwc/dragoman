@@ -811,6 +811,13 @@ class ReadOnlyTest(unittest.TestCase):
         self.b.tick()
         self.assertEqual({k: v for k, v in self.b.table()[1].items() if k.startswith("sfp_")}, {"sfp_found": False})
 
+    def test_a_linked_qsfp_lane_is_not_an_empty_cage_even_if_presence_says_no(self):
+        self.sw.menus["/interface"][1]["default-name"] = "qsfpplus1-2"
+        self.sw.links["*2"] = {"name": "ether2", "rate": "10Gbps", "sfp-module-present": "false"}
+        self.b.tick()
+        lane = self.b.table()[1]
+        self.assertEqual((lane["up"], lane["speed"], lane["sfp_found"]), (True, 10000, True))
+
     def test_only_the_readings_the_module_gives(self):
         for i, port in enumerate(self.sw.menus["/interface"][1:], 1):
             port["default-name"] = f"sfp-sfpplus{i}"

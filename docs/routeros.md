@@ -215,7 +215,8 @@ After replacing the certificate, start the agent once with `ROUTEROS_REPIN=1`.
 
 The same Ethernet monitor request that reads link rates also asks about SFP cages without a link. When RouterOS
 reports a module, the agent sends its vendor, part number, revision and serial number if available. A module can
-be present even with the cable unplugged. Without a presence flag, the link still stands in for it.
+be present even with the cable unplugged. A link always counts as a module, even if a lane of a QSFP cage
+has no presence flag or reports no module.
 
 The agent also reports temperature (°C), transmit bias current (mA) and transmit and receive power (dBm) when
 the module gives them. It does not request the EEPROM dump.
