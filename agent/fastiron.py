@@ -33,7 +33,6 @@ LOCAL = "show lldp local-info"
 LLDP = "show lldp neighbors detail"
 MEDIA = "show media"
 MODULE_REFRESH = 300         # seconds between detail reads unless the media change
-MODULE_BATCH = 2             # cages per poll
 MODULE_TIMEOUT = 4           # seconds for the whole optional login, not per command
 NAME_MAX = 64
 INTERFACES = "show running-config interface"
@@ -398,30 +397,28 @@ class FastIronBackend(CliWriteBackend):
         found = modules(text)
         now = time.monotonic()
         # Oldest due first: on a large switch the first cages may be due again before we reach the last.
-        due = []
+        target, earliest = None, now
         for p in self.ports:
             if p in self._modules and self._modules[p][0] != found.get(p):
                 del self._modules[p]
             if p in found:
                 when = self._modules[p][1] if p in self._modules else 0
-                if when <= now:
-                    due.append((when, p))
-        if due:
-            due.sort()
-            batch = [p for _, p in due[:MODULE_BATCH]]
-            commands = [c for p in batch for c in (f"show media ethernet {p}", f"show optic {p}")]
+                if when <= now and (target is None or when < earliest):
+                    target, earliest = p, when
+        if target is not None:
+            # One cage per login: a silent optic must not cost its neighbour its serial number.
+            media, optic = f"show media ethernet {target}", f"show optic {target}"
             try:
-                answers = self._get(commands, (), timeout=MODULE_TIMEOUT)
+                answers = self._get((media, optic), (), timeout=MODULE_TIMEOUT)
             except pin.PinMismatch:
                 raise
             except (OSError, CliError) as exc:
                 # Keep fresh links and counters, not a possibly stale serial number.
-                log.info("fastiron: %s: module details unavailable (%s)", self.host, exc)
-                answers = {}
-            for p in batch:
-                fields = module_details(p, found[p], answers[f"show media ethernet {p}"],
-                                        answers[f"show optic {p}"]) if answers else {}
-                self._modules[p] = found[p], now + MODULE_REFRESH, fields
+                log.info("fastiron: %s: module details unavailable on %s (%s)", self.host, target, exc)
+                fields = {}
+            else:
+                fields = module_details(target, found[target], answers[media], answers[optic])
+            self._modules[target] = found[target], now + MODULE_REFRESH, fields
         for p, row in zip(self.ports, table):
             if p in found:
                 row.update(sfp_found=True, sfp_compliance=found[p])

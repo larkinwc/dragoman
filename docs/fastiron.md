@@ -95,10 +95,11 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 | PoE, with `FASTIRON_POE=1` | `show inline power` |
 
 `show media` can identify a module even with the link down. The agent reads it on each poll, dropping details for
-removed or changed types at once. It reads details for at most two populated, mapped cages per poll, with four seconds
-for the extra login and its commands together. A failed read drops that pair's details, not the port readings.
+removed or changed types at once. It reads details for one populated, mapped cage per poll, with four seconds for
+the extra login and its commands together. Closing a stalled SSH channel and connection can take another five
+seconds each. A failed read drops only that cage's details, not its neighbour's or the port readings.
 Each cage is due again after five minutes. On switches with many cages it can take longer to see a replacement of
-the same type: a first pass over 48 populated cages takes 24 polls. The agent never turns optical monitoring on.
+the same type: a first pass over 48 populated cages takes 48 polls. The agent never turns optical monitoring on.
 
 On an ICX7150-C12P running 08.0.95sT213, `show lldp local-info` gave the same chassis MAC on all 16 ports.
 The agent sends it as `service_mac` so UniFi can match what neighbours report without changing `DEVICE_MAC`.
