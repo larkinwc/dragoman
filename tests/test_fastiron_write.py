@@ -149,6 +149,15 @@ class Writing(unittest.TestCase):
         ports = b.seeder.seed.call_args[0][0]
         self.assertEqual((set(ports), ports[11]["native"], ports[11]["tagged"]), ({11}, 1, {6}))
 
+    def test_adding_temperature_reporting_keeps_the_saved_config_and_does_not_hold_changes(self):
+        b = self.ready()
+        before = sorted(b.offers - {"overheating"})
+        b._write_note(offers=before)
+        b = self.backend()
+        self.assertFalse(lifecycle.outdated(config(nets=NETS[:1]), b.offers, before))
+        self.assertIs(b.apply(config({5: {"name": "Desk"}}, NETS[:1])), True)
+        self.assertEqual(self.port("1/1/5")["name"], "Desk")
+
     def test_an_upgrade_that_offers_more_is_held_until_it_matches(self):
         b = self.ready()                             # as a version left it that wrote down nothing about what it offered
         self.assertTrue(b.apply(config()))

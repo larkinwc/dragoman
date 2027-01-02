@@ -12,6 +12,7 @@ import tests.util  # noqa: F401  (puts agent/ on the path)
 import asyncssh
 
 import backend
+import capabilities
 import clishell
 import dragoman
 import fastiron
@@ -295,6 +296,40 @@ class Reading(unittest.TestCase):
         self.assertEqual([r["mac_table_count"] for r in rows], [0, 1, 1, 0, 0])
         self.assertEqual((rows[0]["name"], rows[1]["name"], rows[4]["media"]), ("old printer", "1/1/2", "SFP+"))
         self.assertEqual((len(lldp), system["uptime"]), (2, 2088661))
+
+    def test_switch_health_reaches_the_inform(self):
+        s = Switch()
+        b = self.backend(s)
+        answers = {cmd: text(name) for cmd, name in s.answers.items()}
+        answers.update({"show cpu": "5 sec avg: 7 percent busy",
+                        "show memory": "Dynamic memory: 8000000 bytes total, 6000000 bytes free, 25% used",
+                        "show chassis": "Fanless model\nSlot 1 Current Temperature: 54.0 deg-C (Sensor 1)"})
+        with mock.patch.object(b, "_get", side_effect=lambda commands, needed: {c: answers[c] for c in commands}):
+            b.tick()
+        state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
+        report = dragoman.payload(state, b, "192.0.2.2")
+        self.assertEqual((report["system-stats"]["cpu"], report["system-stats"]["mem"]), ("7", "25.0"))
+        self.assertEqual(report["sys_stats"]["mem_used"], 2000000)
+        self.assertEqual((report["general_temperature"], report["has_fan"]), (54, False))
+        self.assertNotIn("fan_level", report)
+        self.assertFalse(report["sys_error_caps"] & capabilities.SYSERR_OVERHEATING)  # no warning level
+
+    def test_overheating_claim_follows_the_reading_not_the_alarm(self):
+        state = {"adopted": False, "inform_url": "http://192.0.2.1:8080/inform", "cfgversion": "?"}
+        for read_only in ("0", "1"):
+            s = Switch()
+            b = self.backend(s, FASTIRON_READ_ONLY=read_only)
+            answers = {cmd: text(name) for cmd, name in s.answers.items()}
+            for temp, hot in [(54, False), (70, True), (None, False)]:
+                with self.subTest(read_only=read_only, temp=temp):
+                    answers["show chassis"] = (f"Slot 1 Current Temperature: {temp} deg-C\nWarning level: 70 deg-C"
+                                               if temp is not None else "")
+                    with mock.patch.object(b, "_get", return_value=answers):
+                        b._read_t = 0
+                        b.tick()
+                    report = dragoman.payload(state, b, "192.0.2.2")
+                    self.assertEqual(bool(report["sys_error_caps"] & capabilities.SYSERR_OVERHEATING), temp is not None)
+                    self.assertIs(report["overheating"], hot)
 
     def test_own_chassis_not_the_neighbours_in_the_inform(self):
         s = Switch(refuse=("show lldp local-info",))
