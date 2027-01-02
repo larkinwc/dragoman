@@ -259,5 +259,5 @@ uses sample health readings and models configuration changes, not packet forward
 On a self-hosted Network 10.6.109 controller the simulated C12P as a USW Pro Max 16 PoE showed 69 °C and
 53.2% memory use in the device panel. Turning PoE off on port 5 and back on brought its reading back to 2.50 W.
 
-Not proven on a real switch: taking a tagged VLAN off a port, new networks, changing PoE and the other settings in the table, and
-FastIron 09 and 10.
+Not proven on a real switch: taking a tagged VLAN off a port, new networks, changing PoE and the other settings in the table, any change
+on a model other than the ICX7250-24P, and FastIron 09 and 10.
