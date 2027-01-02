@@ -211,6 +211,15 @@ back, at most every ten minutes.
 The switch's certificate is pinned on the first connection, and a different one is refused before the password is sent.
 After replacing the certificate, start the agent once with `ROUTEROS_REPIN=1`.
 
+## SFP modules
+
+The same Ethernet monitor request that reads link rates also asks about SFP cages without a link. When RouterOS
+reports a module, the agent sends its vendor, part number, revision and serial number if available. A module can
+be present even with the cable unplugged. Without a presence flag, the link still stands in for it.
+
+The agent also reports temperature (°C), transmit bias current (mA) and transmit and receive power (dBm) when
+the module gives them. It does not request the EEPROM dump.
+
 ## Neighbours
 
 The controller links switches by their LLDP chassis ID, which the agent reads from `/ip/neighbor/lldp` (RouterOS 7.23 and
@@ -248,6 +257,10 @@ Also with `ROUTEROS_READ_ONLY=1`, reported by their owner on Network 11.1.61: a 
 CRS305-1G-4S+ (7.21.2) presented as a USW Flex XG, and a CRS309-1G-8S+ (7.19.4) as a USW Pro Aggregation. All were adopted
 and placed under their UniFi uplink, with neighbours read the way of RouterOS before 7.23; the CRS304, with renamed ports,
 was drawn between the UniFi switches at both ends.
+
+On a CRS305-1G-4S+ (RouterOS 7.24.8), all four modules gave a vendor, part number, revision and serial number.
+An inform built from that reading had all four, including one without a link; the other three links were at 10 Gb/s.
+None gave optical readings, so those have been tested with sample answers only. What UniFi displays was not checked.
 
 On an RB951G-2HnD (RouterOS 7.22.1, no hardware offload), presented as a USW Lite 8 PoE on Network 11.1.65, with its management address on
 the bridge: a port with nothing plugged in was moved to another VLAN and back in the controller. Each change was read back and confirmed
