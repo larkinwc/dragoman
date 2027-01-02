@@ -4,7 +4,7 @@ One container per switch. Each container is one UniFi device to the controller: 
 volume, its own address for the adoption SSH login. The image is built from `agent/`; CI publishes it to the
 repository's GitHub container registry for every `v*` tag (`.github/workflows/ci.yml`), for amd64 and arm64:
 
-    docker pull ghcr.io/wmcparla/dragoman:0.27.1      # a release; tags 0.27.1 and 0.27 (the latest 0.27.x)
+    docker pull ghcr.io/wmcparla/dragoman:0.30.0      # a release; tags 0.30.0 and 0.30 (the latest 0.30.x)
     docker build -t dragoman agent/                  # or build it yourself
 
 `examples/one-switch.yaml` runs one container for one switch ("Setting up by hand", below). `examples/compose.yaml` runs two Catalysts for a controller elsewhere on the network: `switch-a.env` and
@@ -218,7 +218,7 @@ the two differ or when the code reads a variable that is not in it.
 | `FIRST_PUSH` | `hold` | all but sim | `hold`: the controller's first config after an adoption is applied only once it matches the switch; `apply`: as it comes (`docs/seed.md`). |
 | `DEVICE_FORGET_ON_REJECT` | `0` | all | `0`: a run of empty-body HTTP 400s on the adopted key (a Forget whose setdefault never arrived) is only logged; `1` puts the agent back on the default key, pending. Anyone who can answer the informs can send such 400s and then adopt the agent, so set `1` only on a network you trust (`docs/protocol.md`, "Lifecycle"). |
 | `DEVICE_CONSOLE` | `0` | all | `1` turns on the SSH console (the backend's CLI for a login with the site's device credentials). The controller's debug console does not use it (`docs/protocol.md`, "Device SSH"). |
-| `DEVICE_ACCEPT_UPGRADE` | `0` | all | `1` makes a firmware upgrade look done: silent for `DEVICE_UPGRADE_SILENCE` seconds, then the new version (`docs/protocol.md`). Nothing is installed. |
+| `DEVICE_ACCEPT_UPGRADE` | `1` | all | A firmware update from UniFi looks done: silent for `DEVICE_UPGRADE_SILENCE` seconds, then the new version (`docs/protocol.md`). Nothing is installed. `0` ignores it: a scheduled update then holds the switch as updating, and some UniFi versions send it no changes. |
 | `DEVICE_UPGRADE_SILENCE` | `90` | all | Seconds of silence for an accepted upgrade (the heartbeat goes on meanwhile). |
 | `DEVICE_CFG_HISTORY` | `0` | all | How many of the controller's past config texts to keep under `STATE_DIR/cfg/`, secrets redacted, for comparing versions; `0` keeps none (older copies are deleted at start). The current config is always kept, whole, in `system_cfg.txt` (an access point's without the Wi-Fi passwords). |
 | `HEARTBEAT_MAX_AGE` | `300` | health check | The health check fails when the agent's loop has not written its heartbeat for this many seconds. |
