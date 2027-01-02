@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 import tests.util  # noqa: F401  (puts agent/ on the path)
+import capabilities
 import cliwrite
 import fastiron
 import fastiron_plan as plan
@@ -85,6 +86,49 @@ class Compact(SwitchTest):
         self.assertTrue(b.apply(config({5: {"name": "Desk", "stormctrl.status": "disabled", "egress_rate_limit_kbps": 0}})))
         self.assertFalse({"storm-control", "egress-rate-limit"} & b.features)
         self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], before)
+
+    def test_refused_version_keeps_last_capabilities_but_does_not_authorize_writes(self):
+        b = self.backend(FASTIRON_UPLINK="16")
+        mask = capabilities.SW_STORM_CONTROL | capabilities.SW_EGRESS_RATE_LIMIT
+
+        def offered():
+            b.read_state()
+            return b.capabilities()["switch_caps"]["feature_caps"] & mask
+
+        self.sw.strike["show version"] = "refuse"
+        self.assertEqual(offered(), 0)
+        self.sw.strike.clear()
+        self.assertEqual(offered(), mask)
+        self.assertTrue(b.apply(config(nets=NETS[:1])))
+        self.sw.strike["show version"] = "refuse"
+        self.assertEqual(offered(), mask)
+        self.refused(b, config({5: LIMITS}), "unknown version")
+        self.sw.strike.clear()
+        self.sw.release = "09.0.10"
+        self.assertEqual(offered(), 0)
+
+    def test_retained_manual_rates_are_explained(self):
+        self.sw.run["ports"]["1/1/5"]["lines"].update({"broadcast limit 300", "rate-limit output shaping 8000"})
+        self.sw.run["ports"]["1/1/6"]["lines"].add("multicast limit 100 kbps")
+        b = self.backend(FASTIRON_UPLINK="16")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({5: {"name": "Port 5"}, 6: {"name": "Port 6"}}, NETS[:1])))
+        said = "\n".join(logs.output)
+        self.assertIn("port 5: keeps broadcast rate 300 packets/s", said)
+        self.assertIn("port 5: keeps the egress limit of 8000 kbit/s", said)
+        self.assertIn("port 6: keeps storm control set on the switch", said)
+        self.assertEqual(self.sw.typed, [])
+
+    def test_unsupported_shaper_keeps_the_limit_and_another_port_can_change(self):
+        self.sw.run["ports"]["1/1/5"]["lines"].add("rate-limit output shaping 8000")
+        self.sw.strike["show interfaces"] = lambda: self.sw._show("show interfaces").replace(
+            "GigabitEthernet1/1/5 is", "2.5GigabitEthernet1/1/5 is")
+        b = self.ready(FASTIRON_UPLINK="16")
+        with self.assertLogs("dragoman", "INFO") as logs:
+            self.assertTrue(b.apply(config({5: {"egress_rate_limit_kbps": 4000}, 6: {"name": "Desk"}}, NETS[:1])))
+        self.assertIn("cannot shape traffic on 2.5GigabitEthernet", "\n".join(logs.output))
+        self.assertEqual(self.sw.run["ports"]["1/1/5"]["lines"], {"rate-limit output shaping 8000"})
+        self.assertEqual(self.sw.run["ports"]["1/1/6"]["name"], "Desk")
 
     def test_traffic_limits_hold_an_upgrade_and_are_not_offered_read_only(self):
         b = self.ready(FASTIRON_UPLINK="16")

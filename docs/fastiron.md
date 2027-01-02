@@ -199,13 +199,15 @@ that port's speed, but can still change its other settings and the other ports.
 
 **Traffic limits** depend on the [family](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-08095-featuresupportmatrix/$/FIRateLimitingandShapingGUID-1C0DC7F2-8002-4CBA-A1E9-F9C66B1AF1CC8en-US)
 in `show version`. The agent offers packet storm control on ICX7150, 7650, 7750 and 7850; egress shaping on
-ICX7150, 7250, 7450, 7650 and 7850. Neither is offered on unknown or mixed families. Storm control takes 1–8,388,607
+ICX7150, 7250, 7450, 7650 and 7850. Neither is offered on unknown or mixed families. An empty `show version` keeps
+the last capabilities, but the agent still needs a fresh version before writing. Storm control takes 1–8,388,607
 packets/s per traffic class, not percentages. The [port shaper](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-08095-trafficguide/$/RateshapingconfigurationnotesFIGUID-BCFF81D1-E75C-4E8C-BB05-0A496474CBCA7.1.1en-US)
 rounds up in steps of 8 kbit/s up to 999,936 on gigabit ports and 128 up to 10,000,000 on 10G ports.
+On other port types, including 2.5G, it logs that the egress limit stays as it is and still applies other changes.
 
 Limits on `FASTIRON_UPLINK` cannot be changed. A storm policy replaces all three classes on that port. When UniFi
 omits a limit on a named port, the agent clears only a setting it made during this adoption and that still matches.
-It leaves policies it cannot restore, such as storm control in kbit/s, on the switch. To keep both kinds of limit
+It logs manual limits it keeps, including storm control in kbit/s, which it cannot restore. To keep both kinds of limit
 under manual control, set `DEVICE_FEATURES_OFF=storm-control,egress-rate-limit`.
 
 Not translated, and not offered to the controller: link aggregation, jumbo frames, Restart. VLANs that

@@ -406,7 +406,9 @@ class FastIronBackend(CliWriteBackend):
             self.ports = [p for p, i in found.items() if not i["stacking"]]
             log.info("fastiron: UniFi ports 1 to %d are %s", len(self.ports), ", ".join(self.ports))
         self._check_map()
-        self.features = self._offered - (limits.FEATURES - limits.supported(about))
+        # A refused optional read doesn't change the model. Writes still need a fresh version in read_config().
+        if about.strip():
+            self.features = self._offered - (limits.FEATURES - limits.supported(about))
 
     def _inventory(self, table, text):
         found = modules(text)
@@ -605,15 +607,27 @@ class FastIronBackend(CliWriteBackend):
     def _limits(self, i, port, s, asked, notes):
         name = self.ports[i - 1]
         # Network omits disabled controls. Silence clears only a setting we made and which hasn't changed since.
-        clear = not self.first.held and f"switch.port.{i}.name" in asked
+        prefix = f"switch.port.{i}."
+        clear = not self.first.held and prefix + "name" in asked
         if "storm-control" in self.features:
-            ours = clear and s.storm and sorted(s.storm) == self._note.get("storm", {}).get(name)
-            storm = limits.storm(asked, i, frozenset() if ours else s.storm, notes)
+            ours = s.storm and sorted(s.storm) == self._note.get("storm", {}).get(name)
+            storm = limits.storm(asked, i, frozenset() if clear and ours else s.storm, notes)
+            if not ours and prefix + "stormctrl.status" not in asked:
+                if s.storm is None:
+                    notes.append(f"port {i}: keeps storm control set on the switch; only packet rates are supported, not kbit/s")
+                elif s.storm:
+                    notes.append(f"port {i}: keeps {', '.join(sorted(s.storm))} packets/s, set on the switch")
             port = port._replace(storm=s.storm if storm is None else storm)
         if "egress-rate-limit" in self.features:
-            ours = clear and s.egress == self._note.get("egress", {}).get(name)
-            fast = self._kinds[name] == "10GigabitEthernet"
-            egress = limits.shaping(asked, i, fast, 0 if ours else s.egress, notes)
+            ours = s.egress and s.egress == self._note.get("egress", {}).get(name)
+            kind = self._kinds[name]
+            egress = limits.shaping(asked, i, kind == "10GigabitEthernet", 0 if clear and ours else s.egress, notes)
+            if not ours and prefix + "egress_rate_limit_kbps" not in asked and s.egress != 0:
+                rate = f" of {s.egress} kbit/s" if s.egress else ""
+                notes.append(f"port {i}: keeps the egress limit{rate} set on the switch")
+            if egress != s.egress and egress is not None and kind not in ("GigabitEthernet", "10GigabitEthernet"):
+                notes.append(f"port {i}: cannot shape traffic on {kind}; kept the switch's setting")
+                egress = s.egress
             port = port._replace(egress=(s.egress or 0) if egress is None else egress)
         return port
 
@@ -660,8 +674,6 @@ class FastIronBackend(CliWriteBackend):
         out = plan.refusals(self.ports, want, live, self._now, self.uplink, self._up, self._default, self._addressed,
                             self._version)
         for i, w in want.ports.items():
-            if w.egress != live.ports[i].egress and self._kinds.get(self.ports[i - 1]) not in ("GigabitEthernet", "10GigabitEthernet"):
-                out.append(f"port {i}: cannot shape traffic on that port type")
             if w.speed and w.speed != live.ports[i].speed:
                 port = self.ports[i - 1]
                 kind = self._kinds.get(port)
