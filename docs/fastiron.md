@@ -94,10 +94,11 @@ forgets the settings of its ports**. Do not leave `FASTIRON_APPLY=1` on for this
 | module temperature (°C), transmit and receive power (dBm), laser bias current (mA) | `show optic <port>` |
 | PoE, with `FASTIRON_POE=1` | `show inline power` |
 
-`show media` can identify a module even with the link down. The agent reads it on each poll. For populated, mapped
-cages it reads the details in one extra login every five minutes and when the list of ports or types changes. Replacing a
-module with one of the same type between polls can therefore leave the old serial number for up to five minutes.
-A failed detail login leaves the port readings intact but drops the details. The agent never turns optical monitoring on.
+`show media` can identify a module even with the link down. The agent reads it on each poll, dropping details for
+removed or changed types at once. It reads details for at most two populated, mapped cages per poll, with four seconds
+for the extra login and its commands together. A failed read drops that pair's details, not the port readings.
+Each cage is due again after five minutes. On switches with many cages it can take longer to see a replacement of
+the same type: a first pass over 48 populated cages takes 24 polls. The agent never turns optical monitoring on.
 
 On an ICX7150-C12P running 08.0.95sT213, `show lldp local-info` gave the same chassis MAC on all 16 ports.
 The agent sends it as `service_mac` so UniFi can match what neighbours report without changing `DEVICE_MAC`.
