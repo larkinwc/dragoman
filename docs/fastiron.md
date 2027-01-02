@@ -166,6 +166,7 @@ whole, with the reason in the log. A new network in UniFi is a change too: it is
 | bridge priority | `spanning-tree 802-1w priority` in every VLAN that has spanning tree on |
 | port name | `port-name`, up to 64 characters, without `!` and `|`. A port with UniFi's default name keeps the switch's |
 | port disabled | `disable`, `enable` |
+| speed and duplex *(next release)* | `speed-duplex`, `no speed-duplex` for the port default |
 | spanning tree off on a port | `no spanning-tree` |
 | edge port, BPDU guard | `spanning-tree 802-1w admin-edge-port`, `stp-bpdu-guard`. "Auto" and "disabled" are both the switch's default |
 | loop protection | `loop-detection` |
@@ -181,7 +182,19 @@ what it has. The agent compares the bridge priority of the default VLAN, or of t
 **The default VLAN is not tagged on a port.** UniFi asks for it on a port with another native VLAN that allows all VLANs. An ICX cannot tag its
 default VLAN, so the agent leaves it out and says so in the log. `default-vlan-id` on the switch makes another VLAN the default one.
 
-Not translated, and not offered to the controller: link aggregation, forced speeds, storm control, jumbo frames, Restart. VLANs that
+**Speed and duplex:** On Gigabit Ethernet the agent accepts 10 and 100 Mbit/s, full or half duplex (full only on the
+ICX7150 and ICX7250 copper uplink ports). On 10 Gigabit Ethernet it accepts 1 and 10 Gbit/s full duplex. Check the
+[08.0.95 speed matrix](https://docs.ruckusnetworks.com/prod/ruckus-docs/fastiron-08095-managementguide/$/Auto-negotiationGUID-7B114C5B-E719-4E86-B7C5-55D683D94DB72en-US)
+for your port and optic. **A wrong speed can take a link down.** Match both ends. The agent refuses a speed change on
+`FASTIRON_UPLINK`, including a return to Auto.
+
+Network 10.6 omits `autoneg` on Auto. For a named port the agent then clears only a speed it set itself during this
+adoption and that the port still has. It remembers those settings across restarts. If the speed was set by hand,
+the log says how to clear it on the switch. An explicit `autoneg=enabled` also clears a supported speed set by hand.
+A mode the agent cannot restore, such as `1000-full-master`, stays as it is. The agent refuses a request to change
+that port's speed, but can still change its other settings and the other ports.
+
+Not translated, and not offered to the controller: link aggregation, storm control, jumbo frames, Restart. VLANs that
 UniFi does not have stay on the switch. The controller still shows some of these settings, and shows them as applied.
 
 A config is refused whole, with the reason in the log, when
@@ -263,7 +276,7 @@ The simulated ICX7250-24P (`tests/fastiron_sim.py`) has been tried with every ki
 commands, lost connections, a restart of the switch and of the agent. The commands are from Ruckus's guides for 08.0.80 and 08.0.90, and
 those for VLANs are also in a Terraform provider used on real ICX7250 and ICX7150 switches on 08.0.95 (pgehres/terraform-provider-fastiron-icx;
 none of its code is here). The simulated switch was also adopted by a self-hosted controller (Network 10.6.109), which set and
-took back every port setting in the table, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
+took back the port settings other than speed and duplex, a Power Cycle and Reset Stats. IGMP snooping, the bridge priority and Re-enable were tried without a
 controller. The same went well for a switch adopted read-only on an earlier configuration and then switched to `FASTIRON_APPLY=1`.
 
 The USW Pro 48 PoE and the change to it from a USW Pro 24 ran against the simulated ICX7250-24P, with Network 10.6.109: the switch's VLANs stayed as they were until a
@@ -276,6 +289,9 @@ copper without PoE and 15–16 are 10G SFP+. Port 5 draws power and port 16 has 
 uses sample health readings and models configuration changes, not packet forwarding or electrical power delivery.
 On a self-hosted Network 10.6.109 controller the simulated C12P as a USW Pro Max 16 PoE showed 69 °C and
 53.2% memory use in the device panel. Turning PoE off on port 5 and back on brought its reading back to 2.50 W.
+On the same controller version, setting port 3 of the simulated C12P to 100 Mbit/s full duplex and back to Auto
+sent `speed-duplex 100-full` and `no speed-duplex`. Both changes were read back and saved. On the real C12P,
+a dry run read 14 copper ports on Auto and two optic-based ports. It did not change a speed or test negotiation.
 
 Not proven on a real switch: taking a tagged VLAN off a port, new networks and the other settings in the table, any change
 on a model other than the ICX7250-24P, and FastIron 09 and 10.

@@ -10,6 +10,12 @@ import cliwrite
 import portcfg
 
 
+SPEEDS = {"": None, "10-half": (10, False), "10-full": (10, True), "100-half": (100, False),
+          "100-full": (100, True), "1000-full": (1000, True), "10g-full": (10000, True)}
+FORCE = {value: key for key, value in SPEEDS.items()}
+UNKNOWN_SPEED = "using a speed-duplex mode the agent cannot restore"
+
+
 class State(NamedTuple):
     native: Optional[int]           # the untagged VLAN; None: taken out of the default VLAN, so only tagged frames
     tagged: frozenset
@@ -21,6 +27,7 @@ class State(NamedTuple):
     loop: bool = False              # loop-detection
     isolated: bool = False          # protected-port
     poe: str = ""                   # the port's `inline power` line, which may hold a priority or a limit; "": the default, on
+    speed: Optional[str] = None     # speed-duplex argument; "": default, None: older journal did not record it
 
     def settled(self):
         """The part to compare: a name may come back changed."""
@@ -62,7 +69,7 @@ def goal(mapped, want, live, now, default):
         w, s = want.ports[idx], now[port]
         poe = s.poe if w.poe is None or w.poe == (s.poe != POE_OFF) else POE_ON if w.poe else POE_OFF
         out[port] = State(w.native, frozenset(w.tagged), w.enabled, w.name or "", w.edge == "enabled", w.guard, w.stp, w.loop,
-                          w.isolated, poe)
+                          w.isolated, poe, s.speed if s.speed not in SPEEDS else FORCE[w.speed])
     snoop = None if want.snoop is None else dict(want.snoop)
     for v in want.vlans | (live.vlans or frozenset()):
         s = now.get(f"vlan {v}") or Vlan(now.get(f"vlan {default}", Vlan()).stp)
@@ -99,6 +106,8 @@ def port_steps(a, b):
             out.append(command if getattr(b, field) else f"no {command}")
     if a.poe != b.poe:
         out.append(b.poe or POE_ON)
+    if a.speed != b.speed:
+        out.append(f"speed-duplex {b.speed}" if b.speed else "no speed-duplex")
     return out
 
 
@@ -162,6 +171,8 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
         w, l = want.ports[uplink], live.ports[uplink]
         if not w.enabled:
             out.append(f"port {uplink} is the uplink and would be disabled")
+        if w.speed != l.speed:
+            out.append(f"port {uplink} is the uplink and its speed or duplex would change")
         if w.native != l.native:
             out.append(f"port {uplink} is the uplink and its untagged VLAN would change from {l.native} to {w.native}")
         for field, words in (("guard", "BPDU guard"), ("loop", "loop protection"), ("isolated", "port isolation")):
@@ -179,7 +190,9 @@ def refusals(mapped, want, live, now, uplink, up, default, addressed, version):
         w, l, s = want.ports[idx], live.ports[idx], now.get(port)
         if s is None:
             out.append(f"port {idx} ({port}) is not on the switch")
-        elif l.odd:
+        elif l.odd == UNKNOWN_SPEED and w.odd != l.odd:
+            out.append(f"port {idx} ({port}) is {UNKNOWN_SPEED}: change its speed on the switch")
+        elif l.odd and l.odd != UNKNOWN_SPEED:
             out.append(f"port {idx} ({port}) is {l.odd}, which the agent does not change: map the other ports with FASTIRON_PORTS")
         elif w.native is None and not w.tagged:
             out.append(f"port {idx} would have no VLAN at all")
