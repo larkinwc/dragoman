@@ -42,6 +42,11 @@ INTERFACE = (".id,name,type,default-name,running,disabled,rx-byte,tx-byte,rx-pac
              "tx-error,link-downs")
 HOST = "mac-address,interface,on-interface,vid,local,invalid,dynamic"
 LLDP = "interface,mac-address,lldp-chassis-id,lldp-port-id,lldp-port-description"
+_SFP_ID = {"sfp-vendor-name": "sfp_vendor", "sfp-vendor-part-number": "sfp_part",
+           "sfp-vendor-serial": "sfp_serial", "sfp-vendor-revision": "sfp_rev"}
+_SFP_READINGS = {"sfp-temperature": ("sfp_temperature", "C"), "sfp-tx-bias-current": ("sfp_current", "mA"),
+                 "sfp-tx-power": ("sfp_txpower", "dBm"), "sfp-rx-power": ("sfp_rxpower", "dBm")}
+_MONITOR = ",".join(("name", "rate", "full-duplex", "sfp-module-present", *_SFP_ID, *_SFP_READINGS))
 ROLLBACK = "dragoman-rollback"   # the scheduler entry's name
 OURS = "dragoman"                # the comment of a VLAN table entry the agent made
 READ_BACK = 10                   # seconds kept at the end of ROUTEROS_ROLLBACK to read the change back
@@ -455,6 +460,21 @@ def restore(raw, ports, new=()):
 
 # --- the port table ------------------------------------------------------------------------------------------------
 
+def _sfp(row, monitor):
+    """The module can be present without a link. Older answers without presence keep the link-based indication."""
+    if "sfp-module-present" in monitor:
+        row["sfp_found"] = row["up"] or yes(monitor["sfp-module-present"])
+    if not row["sfp_found"]:
+        return
+    for field, key in _SFP_ID.items():
+        if value := (monitor.get(field) or "").strip():
+            row[key] = value
+    for field, (key, unit) in _SFP_READINGS.items():
+        value = (monitor.get(field) or "").removesuffix(unit).strip()
+        if re.fullmatch(r"[+-]?[0-9]{1,3}(?:\.[0-9]+)?", value):
+            row[key] = round(float(value), 2)
+
+
 def table(ports, interfaces, links, stp, hosts, bonds=(), members=()):
     """`bonds` is /interface/bonding/monitor of the bonds to show with their `name` and `slaves`, `members` the bridge
     ports (a port BPDU guard closed says so there)."""
@@ -486,6 +506,8 @@ def table(ports, interfaces, links, stp, hosts, bonds=(), members=()):
             macs.get(name, []), counters,
             **polled.stp_fields(ROLES.get(t.get("role")), state, int(t.get("actual-path-cost") or 0),
                                 yes(t.get("edge-port")), up)))
+        if sfp:
+            _sfp(rows[-1], m)
         # UniFi's own reasons: 1 loop protection, 2 BPDU guard (docs/protocol.md); its Re-enable is port_recovery().
         reason = 1 if i.get("loop-protect-status") == "disabled" else 2 if bond_of.get(name, name) in closed else None
         if reason:
@@ -581,11 +603,12 @@ class RouterOSBackend(PolledBackend):
             log.warning("ROUTEROS_PORTS: %s has no interface %s; shown as a port without a link", self.host,
                         ", ".join(missing))
         self._missing = missing
-        # A port without a link has no rate to ask for.
-        linked = {i["name"] for i in interfaces if i.get("type") == "ether" and yes(i.get("running"))}
-        ether = ",".join(ids[n] for n in self.ports if n in linked)
+        # Ask about unlinked cages too, but not unlinked copper ports.
+        monitor = {i["name"] for i in interfaces if i.get("type") == "ether" and
+                   (yes(i.get("running")) or "sfp" in i.get("default-name", i["name"]))}
+        ether = ",".join(ids[n] for n in self.ports if n in monitor)
         links = rest("POST", "/interface/ethernet/monitor",
-                     {".id": ether, "once": "", ".proplist": "name,rate,full-duplex"}) if ether else []
+                     {".id": ether, "once": "", ".proplist": _MONITOR}) if ether else []
         ethernet = rest("GET", "/interface/ethernet?.proplist=name,loop-protect-status,orig-mac-address")
         loops = {e["name"]: e.get("loop-protect-status") for e in ethernet}
         self.chassis = own_chassis(ethernet) or self.chassis
