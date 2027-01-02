@@ -463,7 +463,7 @@ def restore(raw, ports, new=()):
 def _sfp(row, monitor):
     """The module can be present without a link. Older answers without presence keep the link-based indication."""
     if "sfp-module-present" in monitor:
-        row["sfp_found"] = yes(monitor["sfp-module-present"])
+        row["sfp_found"] = row["up"] or yes(monitor["sfp-module-present"])
     if not row["sfp_found"]:
         return
     for field, key in _SFP_ID.items():
